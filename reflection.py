@@ -1,5 +1,7 @@
 
 import json
+import re
+
 from llm import generate_response
 
 
@@ -10,18 +12,46 @@ def extract_json(text):
 
     text = text.strip()
 
-    # Remove Markdown code blocks if Gemini returns them
-    if text.startswith("```"):
-        text = text.replace("```json", "")
-        text = text.replace("```", "")
+    # Remove Markdown JSON code fences
+    text = re.sub(r"```(?:json)?", "", text, flags=re.IGNORECASE)
+    text = text.replace("```", "").strip()
 
+    # Extract JSON object
     start = text.find("{")
-    end = text.rfind("}")
 
-    if start == -1 or end == -1:
+    if start == -1:
         raise ValueError("JSON not found in response")
 
-    return json.loads(text[start:end + 1])
+    # Find matching closing brace
+    depth = 0
+    in_string = False
+    escape = False
+
+    for index in range(start, len(text)):
+
+        char = text[index]
+
+        if char == '"' and not escape:
+            in_string = not in_string
+
+        if not in_string:
+
+            if char == "{":
+                depth += 1
+
+            elif char == "}":
+                depth -= 1
+
+                if depth == 0:
+                    json_text = text[start:index + 1]
+                    return json.loads(json_text)
+
+        if char == "\\" and not escape:
+            escape = True
+        else:
+            escape = False
+
+    raise ValueError("Incomplete JSON response")
 
 
 def reflect_on_error(user_query, failed_action, error):
@@ -31,7 +61,8 @@ You are a Reflection Engine for a custom ReAct agent.
 
 The tool execution failed.
 
-User Query: {user_query}
+User Query:
+{user_query}
 
 Failed Action:
 {json.dumps(failed_action)}
@@ -41,30 +72,29 @@ Error:
 
 Analyze the error.
 
-Suggest corrected inputs only if the error can be safely fixed.
-
 Rules:
-1. Never invent information that the user did not provide.
-2. Never divide by zero.
-3. Do not change the user's intended mathematical operation.
-4. If the error cannot be safely fixed, stop retrying.
-5. Return ONLY valid JSON.
-6. Do not use Markdown code blocks.
+1. Suggest corrected inputs only if safely possible.
+2. Never invent information.
+3. Never divide by zero.
+4. Do not change the user's intended operation.
+5. If correction is not possible, stop retrying.
+6. Return ONLY valid JSON.
+7. Do not use Markdown code blocks.
 
-If correction is possible, return:
+If correction is possible:
 
 {{
     "retry": true,
     "action": {{
         "action": "math_tool",
-        "operation": "multiply",
+        "operation": "add",
         "a": 10,
         "b": 5
     }},
     "reason": "Explanation of correction"
 }}
 
-If correction is not possible, return:
+If correction is not possible:
 
 {{
     "retry": false,
@@ -75,6 +105,7 @@ If correction is not possible, return:
     response = generate_response(prompt)
 
     if not response["success"]:
+
         return {
             "success": False,
             "error": response["error"]
@@ -87,7 +118,7 @@ If correction is not possible, return:
         if not isinstance(decision, dict):
             raise ValueError("Invalid reflection response")
 
-        if decision.get("retry") not in [True, False]:
+        if not isinstance(decision.get("retry"), bool):
             raise ValueError("Missing or invalid retry decision")
 
         return {
@@ -103,21 +134,20 @@ If correction is not possible, return:
         }
 
 
-# Testing Reflection Engine
-
 if __name__ == "__main__":
 
+    # Intentionally create an invalid math operation
     failed_action = {
         "action": "math_tool",
-        "operation": "divide",
+        "operation": "addition",
         "a": 10,
-        "b": 0
+        "b": 5
     }
 
     result = reflect_on_error(
-        "What is 10 divided by 0?",
+        "Add 10 and 5",
         failed_action,
-        "Cannot divide by zero"
+        "Invalid math operation"
     )
 
     print("\n--- REFLECTION RESULT ---")

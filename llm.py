@@ -37,7 +37,12 @@ def generate_response(prompt):
                         {"text": prompt}
                     ]
                 }
-            ]
+            ],
+            "generationConfig": {
+                "responseMimeType": "application/json",
+                "temperature": 0.1,
+                "maxOutputTokens": 512
+            }
         }
 
         request = Request(
@@ -53,7 +58,10 @@ def generate_response(prompt):
         with urlopen(request, timeout=30) as response:
             data = json.loads(response.read().decode("utf-8"))
 
-        answer = data["candidates"][0]["content"]["parts"][0]["text"]
+        answer = "".join(
+            part.get("text", "")
+            for part in data["candidates"][0]["content"]["parts"]
+        )
 
         return {
             "success": True,
@@ -85,7 +93,7 @@ def generate_response(prompt):
 if __name__ == "__main__":
 
     result = generate_response(
-        "Explain Python in two simple sentences."
+        'Return only this JSON: {"action": "final", "answer": "Hello"}'
     )
 
     print(result)

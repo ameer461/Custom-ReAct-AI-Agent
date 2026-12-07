@@ -21,6 +21,50 @@ function addMessage(message, className) {
 }
 
 
+function addExecutionTrace(steps) {
+
+    if (!steps || steps.length === 0) {
+        return;
+    }
+
+    const traceContainer = document.createElement("div");
+    traceContainer.classList.add("trace-container");
+
+    const heading = document.createElement("h3");
+    heading.textContent = "Live Execution Trace";
+
+    traceContainer.appendChild(heading);
+
+    steps.forEach((step, index) => {
+
+        const traceItem = document.createElement("div");
+        traceItem.classList.add("trace-item");
+
+        const stepTitle = document.createElement("h4");
+
+        stepTitle.textContent =
+            `${index + 1}. ${step.type}`;
+
+        const stepContent = document.createElement("pre");
+
+        stepContent.textContent =
+            typeof step.content === "string"
+                ? step.content
+                : JSON.stringify(step.content, null, 2);
+
+        traceItem.appendChild(stepTitle);
+        traceItem.appendChild(stepContent);
+
+        traceContainer.appendChild(traceItem);
+
+    });
+
+    chatBox.appendChild(traceContainer);
+
+    chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+
 async function sendMessage() {
 
     const question = userInput.value.trim();
@@ -62,12 +106,24 @@ async function sendMessage() {
 
         loadingMessage.remove();
 
+        // Display execution trace
+        addExecutionTrace(data.steps);
+
         if (!response.ok) {
 
             addMessage(
                 "Error: " + (data.error || "Agent failed"),
                 "ai-message"
             );
+
+            if (data.reflection) {
+
+                addMessage(
+                    "Reflection: " + data.reflection,
+                    "ai-message"
+                );
+
+            }
 
         } else {
 

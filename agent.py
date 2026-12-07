@@ -6,6 +6,10 @@ from tools import math_tool, api_tool
 from reflection import reflect_on_error, MAX_RETRIES, extract_json
 
 
+# Maximum number of ReAct steps
+MAX_STEPS = 5
+
+
 def execute_action(action):
 
     action_type = action.get("action")
@@ -35,10 +39,9 @@ def execute_action(action):
 
         else:
 
-            return {
-                "success": False,
-                "error": "Unknown or unsupported action"
-            }
+            raise ValueError(
+                "Unknown or unsupported action: " + str(action_type)
+            )
 
     except Exception as e:
 
@@ -48,18 +51,64 @@ def execute_action(action):
         }
 
 
+def generate_final_answer(user_query, steps):
+
+    observation_history = [
+        step["content"]
+        for step in steps
+        if step["type"] == "Observation"
+    ]
+
+    prompt = f"""
+You are a helpful AI assistant.
+
+User Query:
+{user_query}
+
+Tool Observations:
+{json.dumps(observation_history, indent=2)}
+
+Instructions:
+1. Answer using the actual tool observations.
+2. Never invent tool results or numerical values.
+3. If multiple tools were used, combine their results.
+4. Explain the answer clearly.
+5. Return only the final answer in normal text.
+"""
+
+    return generate_response(prompt)
+
+
 def run_agent(user_query):
 
     steps = []
 
-    print("\n--- THOUGHT ---")
+    print("\n--- REACT AGENT STARTED ---")
 
-    prompt = f"""
+    # Iterative ReAct loop
+    for step_number in range(1, MAX_STEPS + 1):
+
+        print(f"\n========== STEP {step_number} ==========")
+
+        # Include previous actions and observations
+        history = [
+            {
+                "type": step["type"],
+                "content": step["content"]
+            }
+            for step in steps
+            if step["type"] in ["Action", "Observation"]
+        ]
+
+        prompt = f"""
 You are a ReAct AI agent.
 
-User Query: {user_query}
+Your job is to solve the user's query using the available tools.
 
-Available tools:
+User Query:
+{user_query}
+
+Available Tools:
 
 1. math_tool:
    Operations: add, subtract, multiply, divide
@@ -69,7 +118,18 @@ Available tools:
    No inputs required.
    Fetches Python GitHub repository information.
 
-Decide what to do.
+Previous Actions and Observations:
+{json.dumps(history, indent=2)}
+
+Rules:
+
+1. Think about the user's query and previous observations.
+2. If another tool is needed, select one action.
+3. You may use multiple tools sequentially.
+4. Do not repeat a successful tool call unnecessarily.
+5. Use previous observations when deciding the next action.
+6. If enough information is available, return a final answer.
+7. Do not invent tool results.
 
 Return ONLY valid JSON.
 
@@ -86,184 +146,190 @@ For API:
     "action": "api_tool"
 }}
 
-If no tool is needed:
+When finished:
 {{
     "action": "final",
-    "answer": "Your answer here"
+    "answer": "Your final answer here"
 }}
 """
 
-    response = generate_response(prompt)
+        print("\n--- THOUGHT ---")
 
-    if not response["success"]:
+        response = generate_response(prompt)
 
-        return {
-            "success": False,
-            "error": response["error"],
-            "steps": steps
-        }
+        if response["success"]:
+            print("Gemini Raw Response:", response["response"])
 
-    try:
+        if not response["success"]:
 
-        decision = extract_json(response["response"])
+            return {
+                "success": False,
+                "error": response["error"],
+                "steps": steps
+            }
 
-    except (ValueError, json.JSONDecodeError):
+        try:
 
-        return {
-            "success": False,
-            "error": "Gemini returned invalid JSON",
-            "steps": steps
-        }
+            decision = extract_json(response["response"])
 
-    print("Thought:", decision)
+            if not isinstance(decision, dict):
+                raise ValueError("Model decision must be a JSON object")
 
-    steps.append({
-        "type": "Thought",
-        "content": decision
-    })
+        except (ValueError, json.JSONDecodeError):
 
-    if decision.get("action") == "final":
+            return {
+                "success": False,
+                "error": "Gemini returned invalid JSON",
+                "steps": steps
+            }
 
-        return {
-            "success": True,
-            "answer": decision.get("answer", ""),
-            "steps": steps
-        }
-
-    action = decision
-
-    # Initial execution + maximum 2 retries
-    for attempt in range(MAX_RETRIES + 1):
-
-        print(f"\n--- ACTION (Attempt {attempt + 1}) ---")
+        print("Thought:", decision)
 
         steps.append({
-            "type": "Action",
-            "content": action,
-            "attempt": attempt + 1
+            "type": "Thought",
+            "content": decision
         })
 
-        result = execute_action(action)
+        # Stop when the model returns a final answer
+        if decision.get("action") == "final":
 
-        print("Tool Result:", result)
+            answer = decision.get("answer", "")
 
-        if result["success"]:
+            print("\n--- FINAL ANSWER ---")
+            print(answer)
 
-            print("\n--- OBSERVATION ---")
+            return {
+                "success": True,
+                "answer": answer,
+                "steps": steps
+            }
+
+        action = decision
+
+        # Initial execution + maximum 2 retries
+        for attempt in range(MAX_RETRIES + 1):
+
+            print(f"\n--- ACTION (Attempt {attempt + 1}) ---")
 
             steps.append({
-                "type": "Observation",
-                "content": result
+                "type": "Action",
+                "content": action,
+                "attempt": attempt + 1
             })
 
-            observation_prompt = f"""
-User Query: {user_query}
+            result = execute_action(action)
 
-Tool Result:
-{json.dumps(result)}
+            print("Tool Result:", result)
 
-Important Rules:
-1. Use the exact result returned by the tool.
-2. Never change, modify, or invent numerical results.
-3. If the tool returns a number, include that exact number in your answer.
-4. Explain the result clearly to the user.
-5. Return the final answer only.
-"""
+            # Successful tool execution
+            if result["success"]:
 
-            final_response = generate_response(observation_prompt)
+                print("\n--- OBSERVATION ---")
+                print(result)
 
-            if final_response["success"]:
+                steps.append({
+                    "type": "Observation",
+                    "content": result
+                })
+
+                # Observation will be included in the next prompt
+                break
+
+            # Tool execution failed
+            error = result["error"]
+
+            print("\n--- REFLECTION ---")
+            print("Error:", error)
+
+            steps.append({
+                "type": "Reflection",
+                "content": {
+                    "error": error
+                }
+            })
+
+            if attempt >= MAX_RETRIES:
 
                 return {
-                    "success": True,
-                    "answer": final_response["response"],
+                    "success": False,
+                    "error": "Maximum retry limit reached: " + error,
                     "steps": steps
                 }
 
-            return {
-                "success": False,
-                "error": final_response["error"],
-                "steps": steps
-            }
+            reflection_result = reflect_on_error(
+                user_query,
+                action,
+                error
+            )
 
-        # Tool execution failed
-        error = result["error"]
+            if not reflection_result["success"]:
 
-        print("\n--- REFLECTION ---")
-        print("Error:", error)
+                return {
+                    "success": False,
+                    "error": reflection_result["error"],
+                    "steps": steps
+                }
 
-        steps.append({
-            "type": "Reflection",
-            "content": {
-                "error": error
-            }
-        })
+            reflection_decision = reflection_result["decision"]
 
-        if attempt >= MAX_RETRIES:
+            print("Reflection Decision:", reflection_decision)
 
-            return {
-                "success": False,
-                "error": "Maximum retry limit reached: " + error,
-                "steps": steps
-            }
+            steps.append({
+                "type": "Reflection Decision",
+                "content": reflection_decision
+            })
 
-        reflection_result = reflect_on_error(
-            user_query,
-            action,
-            error
-        )
+            if reflection_decision.get("retry") is not True:
 
-        if not reflection_result["success"]:
+                return {
+                    "success": False,
+                    "error": error,
+                    "reflection": reflection_decision.get("reason"),
+                    "steps": steps
+                }
 
-            return {
-                "success": False,
-                "error": reflection_result["error"],
-                "steps": steps
-            }
+            corrected_action = reflection_decision.get("action")
 
-        reflection_decision = reflection_result["decision"]
+            if not isinstance(corrected_action, dict):
 
-        print("Reflection Decision:", reflection_decision)
+                return {
+                    "success": False,
+                    "error": "Reflection returned an invalid action",
+                    "steps": steps
+                }
 
-        steps.append({
-            "type": "Reflection Decision",
-            "content": reflection_decision
-        })
+            action = corrected_action
 
-        if reflection_decision.get("retry") is not True:
+            print("Retrying with corrected action...")
+
+        else:
 
             return {
                 "success": False,
-                "error": error,
-                "reflection": reflection_decision.get("reason"),
+                "error": "Tool execution failed",
                 "steps": steps
             }
 
-        corrected_action = reflection_decision.get("action")
+    # Maximum ReAct steps reached
+    print("\n--- MAXIMUM STEPS REACHED ---")
+    print("Generating final answer from available observations...")
 
-        if not isinstance(corrected_action, dict):
+    final_response = generate_final_answer(user_query, steps)
 
-            return {
-                "success": False,
-                "error": "Reflection returned an invalid action",
-                "steps": steps
-            }
+    if final_response["success"]:
 
-        if corrected_action.get("action") not in ["math_tool", "api_tool"]:
+        print("\n--- FINAL ANSWER ---")
+        print(final_response["response"])
 
-            return {
-                "success": False,
-                "error": "Reflection suggested an unsupported action",
-                "steps": steps
-            }
-
-        action = corrected_action
-
-        print("Retrying with corrected action...")
+        return {
+            "success": True,
+            "answer": final_response["response"],
+            "steps": steps
+        }
 
     return {
         "success": False,
-        "error": "Agent stopped",
+        "error": final_response["error"],
         "steps": steps
     }
 
@@ -276,12 +342,6 @@ if __name__ == "__main__":
 
     result = run_agent(query)
 
-    print("\n--- FINAL ANSWER ---")
+    if not result["success"]:
 
-    if result["success"]:
-
-        print(result["answer"])
-
-    else:
-
-        print("Error:", result["error"])
+        print("\nError:", result["error"])
