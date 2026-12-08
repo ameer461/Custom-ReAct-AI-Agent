@@ -1,4 +1,5 @@
 
+import os
 import json
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -7,10 +8,17 @@ from urllib.error import HTTPError, URLError
 
 def load_api_key():
 
+    # First check environment variable (Vercel)
+    api_key = os.environ.get("GEMINI_API_KEY")
+
+    if api_key:
+        return api_key
+
+    # Fallback to local .env file
     env_path = Path(__file__).parent / ".env"
 
     if not env_path.exists():
-        raise FileNotFoundError(".env file not found")
+        raise FileNotFoundError("GEMINI_API_KEY not configured")
 
     for line in env_path.read_text(encoding="utf-8").splitlines():
 
