@@ -27,8 +27,14 @@ class AgentServer(SimpleHTTPRequestHandler):
                 content = file_path.read_bytes()
 
                 self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(content)))
+                self.send_header(
+                    "Content-Type",
+                    "text/html; charset=utf-8"
+                )
+                self.send_header(
+                    "Content-Length",
+                    str(len(content))
+                )
                 self.end_headers()
 
                 self.wfile.write(content)
@@ -43,13 +49,18 @@ class AgentServer(SimpleHTTPRequestHandler):
 
     def do_POST(self):
 
-        if urlsplit(self.path).path != "/ask":
+        path = urlsplit(self.path).path
+
+        # Support both local and Vercel API routes
+        if path not in ["/ask", "/api/ask"]:
             self.send_error(404, "Endpoint not found")
             return
 
         try:
 
-            content_length = int(self.headers.get("Content-Length", 0))
+            content_length = int(
+                self.headers.get("Content-Length", 0)
+            )
 
             if content_length <= 0 or content_length > 1_000_000:
 
@@ -60,7 +71,9 @@ class AgentServer(SimpleHTTPRequestHandler):
 
             body = self.rfile.read(content_length)
 
-            request_data = json.loads(body.decode("utf-8"))
+            request_data = json.loads(
+                body.decode("utf-8")
+            )
 
             question = request_data.get("question", "")
 
@@ -76,9 +89,14 @@ class AgentServer(SimpleHTTPRequestHandler):
 
             result = run_agent(question.strip())
 
-            # Debugging: Check agent execution steps
+            # Display agent execution steps
             print("\n--- AGENT STEPS ---")
-            print(json.dumps(result.get("steps", []), indent=4))
+            print(
+                json.dumps(
+                    result.get("steps", []),
+                    indent=4
+                )
+            )
 
             if result.get("success"):
 
@@ -114,8 +132,14 @@ class AgentServer(SimpleHTTPRequestHandler):
         response = json.dumps(data).encode("utf-8")
 
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(response)))
+        self.send_header(
+            "Content-Type",
+            "application/json; charset=utf-8"
+        )
+        self.send_header(
+            "Content-Length",
+            str(len(response))
+        )
         self.end_headers()
 
         self.wfile.write(response)
@@ -123,7 +147,10 @@ class AgentServer(SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
 
-    server = HTTPServer(("127.0.0.1", 8000), AgentServer)
+    server = HTTPServer(
+        ("127.0.0.1", 8000),
+        AgentServer
+    )
 
     print("Custom ReAct Agent Server Started!")
     print("Open http://127.0.0.1:8000 in your browser")
@@ -134,5 +161,4 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
 
         print("\nServer stopped.")
-
         server.server_close()
