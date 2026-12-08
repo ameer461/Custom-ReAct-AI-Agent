@@ -88,7 +88,7 @@ async function sendMessage() {
 
     try {
 
-        const response = await fetch("/ask", {
+       const response = await fetch("/api/ask", {
 
             method: "POST",
 
